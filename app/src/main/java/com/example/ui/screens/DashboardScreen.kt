@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -8,7 +7,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
@@ -57,6 +57,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -74,6 +77,7 @@ import com.example.model.LogLevel
 import com.example.model.PendingFileInfo
 import com.example.model.QueuedVideoItem
 import com.example.ui.PermissionSnapshot
+import com.example.ui.components.PinUnlockDialog
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.CyanContainer
@@ -89,9 +93,8 @@ import com.example.ui.theme.TextMuted
 
 /**
  * Panel principal de Vigilante:
- * - Muestra la opción actual de WhatsApp y el botón "Cambiar".
- * - Muestra estado en vivo, carpeta resuelta, cola, clip en reproducción y log con hora HH:mm:ss.
- * - Muestra resumen de los 4 permisos con acceso directo a PermissionsScreen.
+ * - Oculta por defecto la ruta de la carpeta vigilada y el registro de eventos (log).
+ * - Solo al ingresar el NIP 3623 se muestran la ruta exacta y el log técnico.
  */
 @Composable
 fun DashboardScreen(
@@ -109,11 +112,13 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     onOpenPermissions: () -> Unit,
     onChangeWhatsAppMode: () -> Unit,
-    onSelectSuggestedFolder: (String) -> Unit,
     onRefreshDiagnosis: () -> Unit,
     onClearLogs: () -> Unit
 ) {
-    val activeFolderPath = when (folderStatus) {
+    var detailsUnlocked by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+
+    val resolvedFolderPath = when (folderStatus) {
         is FolderStatus.Ready -> folderStatus.path
         is FolderStatus.Error -> folderStatus.path
         FolderStatus.Idle -> settings.resolveWatchFolderPath()
@@ -140,7 +145,6 @@ fun DashboardScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Encabezado con acceso a Permisos y Ajustes
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -154,8 +158,8 @@ fun DashboardScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Extensiones: ${settings.extensionsDisplayString()}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Monitor y reproductor continuo",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -218,11 +222,7 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = if (settings.customFolderPath.isNotBlank()) {
-                                    "${settings.whatsappMode.displayName} (ruta personalizada)"
-                                } else {
-                                    settings.whatsappMode.displayName
-                                },
+                                text = settings.whatsappMode.displayName,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = CyanPrimary
                             )
@@ -261,7 +261,6 @@ fun DashboardScreen(
                 )
             }
 
-            // Banner si falta alguno de los 4 permisos (en especial Mostrar sobre otras apps / batería / notificaciones)
             if (!permissions.allGranted) {
                 item {
                     Card(
@@ -311,18 +310,74 @@ fun DashboardScreen(
                 }
             }
 
-            // Tarjeta de carpeta vigilada y diagnóstico
-            item {
-                FolderStatusCard(
-                    watchFolderPath = activeFolderPath,
-                    folderStatus = folderStatus,
-                    onSelectSuggestedFolder = onSelectSuggestedFolder,
-                    onRefreshDiagnosis = onRefreshDiagnosis,
-                    onOpenSettings = onOpenSettings
-                )
+            // Aviso simple si la fuente seleccionada aún no existe (sin exponer rutas)
+            if (folderStatus is FolderStatus.Error && !detailsUnlocked) {
+                item {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = RoseContainer.copy(alpha = 0.35f)
+                        ),
+                        border = BorderStroke(1.dp, RoseError.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = RoseError,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "Carpeta de ${settings.whatsappMode.displayName} no disponible",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onRefreshDiagnosis,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .testTag("refresh_folder_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Comprobar estado",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Cambia entre WhatsApp y WhatsApp Business o recibe un archivo para inicializar la carpeta.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = RoseError
+                            )
+                            OutlinedButton(
+                                onClick = onChangeWhatsAppMode,
+                                border = BorderStroke(1.dp, CyanPrimary),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Cambiar versión de WhatsApp", color = CyanPrimary)
+                            }
+                        }
+                    }
+                }
             }
 
-            // Vista previa de cola y pendientes
             if (queuedItems.isNotEmpty() || pendingFiles.isNotEmpty()) {
                 item {
                     QueuePreviewCard(
@@ -332,59 +387,121 @@ fun DashboardScreen(
                 }
             }
 
-            // Encabezado del registro de eventos
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Registro de eventos (${events.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (events.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearLogs,
-                            modifier = Modifier.testTag("clear_logs_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteSweep,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Limpiar")
-                        }
-                    }
-                }
-            }
-
-            if (events.isEmpty()) {
+            // Sección protegida con NIP: detalles de ruta vigilada y registro de eventos (log)
+            if (!detailsUnlocked) {
                 item {
-                    Surface(
-                        color = SlateSurfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, SlateBorder),
-                        modifier = Modifier.fillMaxWidth()
+                    OutlinedButton(
+                        onClick = { showPinDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .testTag("unlock_dashboard_details_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, SlateBorder)
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Sin eventos aún. Pulsa \"Iniciar\" para vigilar la carpeta en segundo plano.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                            text = "Ver detalles y registro (NIP)",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             } else {
-                items(items = events, key = { it.id }) { event ->
-                    LogEventRow(event = event)
+                // Tarjeta con ruta vigilada visible solo tras validar el NIP
+                item {
+                    ProtectedFolderDetailsCard(
+                        resolvedFolderPath = resolvedFolderPath,
+                        folderStatus = folderStatus,
+                        onRefreshDiagnosis = onRefreshDiagnosis,
+                        onLockDetails = { detailsUnlocked = false }
+                    )
+                }
+
+                // Registro de eventos protegido con NIP
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Registro de eventos (${events.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (events.isNotEmpty()) {
+                                TextButton(
+                                    onClick = onClearLogs,
+                                    modifier = Modifier.testTag("clear_logs_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteSweep,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Limpiar")
+                                }
+                            }
+                            TextButton(
+                                onClick = { detailsUnlocked = false },
+                                modifier = Modifier.testTag("lock_dashboard_details_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Ocultar")
+                            }
+                        }
+                    }
+                }
+
+                if (events.isEmpty()) {
+                    item {
+                        Surface(
+                            color = SlateSurfaceVariant.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, SlateBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Sin eventos aún.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(items = events, key = { it.id }) { event ->
+                        LogEventRow(event = event)
+                    }
                 }
             }
         }
+    }
+
+    if (showPinDialog) {
+        PinUnlockDialog(
+            description = "Introduce el NIP de 4 dígitos para ver la ruta vigilada y el registro de eventos.",
+            onDismiss = { showPinDialog = false },
+            onUnlocked = {
+                detailsUnlocked = true
+                showPinDialog = false
+            }
+        )
     }
 }
 
@@ -625,12 +742,11 @@ private fun MetricTile(
 }
 
 @Composable
-private fun FolderStatusCard(
-    watchFolderPath: String,
+private fun ProtectedFolderDetailsCard(
+    resolvedFolderPath: String,
     folderStatus: FolderStatus,
-    onSelectSuggestedFolder: (String) -> Unit,
     onRefreshDiagnosis: () -> Unit,
-    onOpenSettings: () -> Unit
+    onLockDetails: () -> Unit
 ) {
     val isError = folderStatus is FolderStatus.Error
 
@@ -641,7 +757,7 @@ private fun FolderStatusCard(
         ),
         border = BorderStroke(
             1.dp,
-            if (isError) RoseError.copy(alpha = 0.6f) else SlateBorder
+            if (isError) RoseError.copy(alpha = 0.6f) else CyanPrimary.copy(alpha = 0.45f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -665,80 +781,50 @@ private fun FolderStatusCard(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = if (isError) "Carpeta inaccesible" else "Carpeta vigilada",
+                        text = "Carpeta vigilada",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onRefreshDiagnosis,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("refresh_folder_button")
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Comprobar carpeta",
+                            contentDescription = "Comprobar ruta",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    TextButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("change_folder_button")
+                    IconButton(
+                        onClick = onLockDetails,
+                        modifier = Modifier.size(38.dp)
                     ) {
-                        Text("Ajustes")
+                        Icon(
+                            imageVector = Icons.Rounded.LockOpen,
+                            contentDescription = "Bloquear detalles",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
 
             Text(
-                text = watchFolderPath,
+                text = resolvedFolderPath,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isError) RoseError else MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            AnimatedVisibility(visible = folderStatus is FolderStatus.Error) {
-                val errorState = folderStatus as? FolderStatus.Error
-                if (errorState != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = errorState.reason,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RoseError
-                        )
-
-                        if (errorState.whatsappSuggestions.isNotEmpty()) {
-                            Text(
-                                text = "Carpetas encontradas en /storage/emulated/0 con \"whats\" (toca una para usarla como ruta personalizada):",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                errorState.whatsappSuggestions.forEach { suggestedPath ->
-                                    Surface(
-                                        color = SlateSurface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, CyanPrimary.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onSelectSuggestedFolder(suggestedPath) }
-                                    ) {
-                                        Text(
-                                            text = suggestedPath,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = CyanPrimary,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if (folderStatus is FolderStatus.Error) {
+                Text(
+                    text = folderStatus.reason,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RoseError
+                )
             }
         }
     }

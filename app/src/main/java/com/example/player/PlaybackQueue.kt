@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.example.log.EventLogger
 import com.example.model.LogLevel
 import com.example.model.QueuedVideoItem
+import com.example.model.displayClipTitle
 import com.example.model.isDeletableTsFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -22,13 +23,6 @@ import java.io.File
 
 /**
  * Administra la cola dinámica sobre Media3 ExoPlayer.
- *
- * Garantías clave:
- * - Agrega clips al final con addMediaItem() sin interrumpir el clip actual.
- * - Solo inicia reproducción cuando PlayerActivity está en primer plano; mientras no aparezca,
- *   los archivos permanecen en cola sin reproducirse ni borrarse.
- * - Regla fija: ÚNICAMENTE puede borrar archivos regulares .ts tras terminar de reproducirse.
- *   Cualquier otra extensión agregada por el usuario se reproduce pero nunca se borra.
  */
 class PlaybackQueue(
     private val player: ExoPlayer,
@@ -56,7 +50,6 @@ class PlaybackQueue(
             val previousPath = activeMediaPath
             val newPath = mediaItem?.mediaId
 
-            // Si avanzamos a otro clip, el anterior terminó por completo
             if (previousPath != null &&
                 previousPath != newPath &&
                 reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
@@ -65,14 +58,14 @@ class PlaybackQueue(
                 if (currentIdx > 0) {
                     player.removeMediaItems(0, currentIdx)
                 }
-                scheduleDeleteIfTsAndEnabled(previousPath)
+                scheduleDeleteIfAllowedAndEnabled(previousPath)
             }
 
             activeMediaPath = newPath
             syncQueueSnapshot()
 
             if (newPath != null && newPath != previousPath) {
-                eventLogger.log(LogLevel.PLAYING, "Reproduciendo: ${File(newPath).name}")
+                eventLogger.log(LogLevel.PLAYING, "Reproduciendo: ${displayClipTitle(File(newPath))}")
             }
         }
 
@@ -87,9 +80,9 @@ class PlaybackQueue(
                 _isPlaying.value = false
 
                 if (finishedPath != null) {
-                    scheduleDeleteIfTsAndEnabled(finishedPath)
+                    scheduleDeleteIfAllowedAndEnabled(finishedPath)
                 }
-                eventLogger.log(LogLevel.INFO, "Cola vacía. Esperando nuevos clips…")
+                eventLogger.log(LogLevel.INFO, "Cola vacía. Esperando nuevos videos…")
             }
         }
 
@@ -100,7 +93,7 @@ class PlaybackQueue(
         override fun onPlayerError(error: PlaybackException) {
             val failedIndex = player.currentMediaItemIndex
             val failedPath = activeMediaPath ?: player.currentMediaItem?.mediaId
-            val failedName = failedPath?.let { File(it).name } ?: "clip desconocido"
+            val failedName = failedPath?.let { displayClipTitle(File(it)) } ?: "clip desconocido"
 
             eventLogger.log(
                 LogLevel.ERROR,
@@ -126,7 +119,7 @@ class PlaybackQueue(
             } else {
                 _currentItem.value = null
                 _isPlaying.value = false
-                eventLogger.log(LogLevel.INFO, "Sin más clips tras el error. Esperando archivos…")
+                eventLogger.log(LogLevel.INFO, "Sin más clips tras el error. Esperando videos…")
             }
         }
     }
@@ -141,10 +134,6 @@ class PlaybackQueue(
         return _currentItem.value != null || _queuedItems.value.isNotEmpty()
     }
 
-    /**
-     * Sincroniza la visibilidad de PlayerActivity con el estado de reproducción para garantizar
-     * que ningún clip se reproduzca ni se borre si la pantalla del reproductor no está al frente.
-     */
     fun setPlayerForeground(inForeground: Boolean) {
         mainScope.launch {
             isPlayerInForeground = inForeground
@@ -167,9 +156,6 @@ class PlaybackQueue(
         }
     }
 
-    /**
-     * Agrega una lista ordenada de videos al final de la playlist de ExoPlayer.
-     */
     fun enqueueFiles(files: List<File>) {
         if (files.isEmpty()) return
 
@@ -182,31 +168,31 @@ class PlaybackQueue(
                 if (!valid) {
                     eventLogger.log(
                         LogLevel.WARNING,
-                        "Archivo omitido porque ya no existe o está vacío: ${file.name}"
+                        "Clip omitido porque ya no existe o está vacío: ${displayClipTitle(file)}"
                     )
                     continue
                 }
 
+                val cleanTitle = displayClipTitle(file)
                 val mediaItem = MediaItem.Builder()
                     .setMediaId(file.absolutePath)
                     .setUri(Uri.fromFile(file))
                     .setMediaMetadata(
                         MediaMetadata.Builder()
-                            .setTitle(file.name)
+                            .setTitle(cleanTitle)
                             .build()
                     )
                     .build()
 
                 player.addMediaItem(mediaItem)
                 addedAny = true
-                eventLogger.log(LogLevel.QUEUED, "En cola: ${file.name}")
+                eventLogger.log(LogLevel.QUEUED, "En cola: $cleanTitle")
             }
 
             if (!addedAny) return@launch
 
             syncQueueSnapshot()
 
-            // Preparamos el reproductor, pero solo arrancamos si PlayerActivity ya está al frente
             if (player.playbackState == Player.STATE_IDLE ||
                 player.playbackState == Player.STATE_ENDED
             ) {
@@ -257,7 +243,7 @@ class PlaybackQueue(
 
         _currentItem.value = QueuedVideoItem(
             path = currentPath,
-            name = currentMedia.mediaMetadata.title?.toString() ?: currentFile.name,
+            name = currentMedia.mediaMetadata.title?.toString() ?: displayClipTitle(currentFile),
             sizeBytes = runCatching { currentFile.length() }.getOrDefault(0L)
         )
 
@@ -269,7 +255,7 @@ class PlaybackQueue(
             upcoming.add(
                 QueuedVideoItem(
                     path = path,
-                    name = item.mediaMetadata.title?.toString() ?: file.name,
+                    name = item.mediaMetadata.title?.toString() ?: displayClipTitle(file),
                     sizeBytes = runCatching { file.length() }.getOrDefault(0L)
                 )
             )
@@ -277,16 +263,18 @@ class PlaybackQueue(
         _queuedItems.value = upcoming
     }
 
-    private fun scheduleDeleteIfTsAndEnabled(filePath: String) {
+    private fun scheduleDeleteIfAllowedAndEnabled(filePath: String) {
         if (!shouldDeleteAfterPlayback()) return
 
         ioScope.launch {
             val file = File(filePath)
-            // Restricción fija en código: jamás borrar archivos que no sean .ts regulares
+            val cleanTitle = displayClipTitle(file)
+
+            // Restricción fija en código: jamás borrar archivos que no sean elegibles
             if (!isDeletableTsFile(file)) {
                 eventLogger.log(
                     LogLevel.INFO,
-                    "Conservado tras reproducir (solo se borran .ts): ${file.name}"
+                    "Conservado tras reproducir: $cleanTitle"
                 )
                 return@launch
             }
@@ -295,22 +283,22 @@ class PlaybackQueue(
                 if (!file.exists()) {
                     eventLogger.log(
                         LogLevel.WARNING,
-                        "El archivo .ts ya no estaba en disco tras reproducirse: ${file.name}"
+                        "El archivo ya no estaba en disco tras reproducirse: $cleanTitle"
                     )
                     return@launch
                 }
                 if (file.delete()) {
-                    eventLogger.log(LogLevel.DELETED, "Borrado .ts tras reproducir: ${file.name}")
+                    eventLogger.log(LogLevel.DELETED, "Borrado tras reproducir: $cleanTitle")
                 } else {
                     eventLogger.log(
                         LogLevel.ERROR,
-                        "No se pudo borrar .ts tras reproducir: ${file.name}"
+                        "No se pudo borrar tras reproducir: $cleanTitle"
                     )
                 }
             } catch (e: SecurityException) {
                 eventLogger.log(
                     LogLevel.ERROR,
-                    "Error de permisos al borrar ${file.name}: ${e.localizedMessage}"
+                    "Error de permisos al borrar $cleanTitle: ${e.localizedMessage}"
                 )
             }
         }

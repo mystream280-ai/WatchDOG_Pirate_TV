@@ -161,9 +161,9 @@ fun PermissionsScreen(
                 title = "Acceso a todos los archivos",
                 granted = permissions.hasStorage,
                 explanation = if (isAndroid11Plus) {
-                    "Permite vigilar las carpetas de WhatsApp (incluido Android/media) y borrar únicamente los .ts ya reproducidos."
+                    "Permite vigilar las carpetas de WhatsApp (incluido Android/media) y limpiar automáticamente los videos ya reproducidos."
                 } else {
-                    "Permite leer y borrar archivos .ts en el almacenamiento del dispositivo."
+                    "Permite leer y limpiar los videos reproducidos en el almacenamiento del dispositivo."
                 },
                 actionLabel = if (isAndroid11Plus) "Abrir ajustes de archivos" else "Conceder almacenamiento",
                 testTag = "grant_storage_permission_button",
@@ -189,7 +189,7 @@ fun PermissionsScreen(
                 icon = Icons.Rounded.Layers,
                 title = "Mostrar sobre otras apps",
                 granted = permissions.canDrawOverlays,
-                explanation = "Imprescindible para abrir automáticamente el reproductor al frente desde el servicio en segundo plano cuando llegue un .ts nuevo.",
+                explanation = "Imprescindible para abrir automáticamente el reproductor al frente desde el servicio en segundo plano cuando llegue un video nuevo.",
                 actionLabel = "Conceder permiso de superposición",
                 testTag = "grant_overlay_permission_button",
                 onAction = {

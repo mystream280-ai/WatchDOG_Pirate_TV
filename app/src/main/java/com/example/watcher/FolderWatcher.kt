@@ -5,6 +5,7 @@ import com.example.model.AppSettings
 import com.example.model.FolderStatus
 import com.example.model.LogLevel
 import com.example.model.PendingFileInfo
+import com.example.model.displayClipTitle
 import com.example.model.isDeletableTsFile
 import com.example.model.isSupportedVideoFile
 import com.example.model.naturalVideoFileComparator
@@ -22,14 +23,6 @@ import java.io.File
 
 /**
  * Vigila periódicamente la carpeta configurada mediante corrutinas.
- *
- * Reglas implementadas:
- * - Ignora subcarpetas, archivos no regulares, archivos que empiecen con "." y cualquier
- *   extensión fuera de settings.allowedExtensions (por defecto solo "ts").
- * - Estabilidad: tamaño > 0 sin cambios en 2 revisiones consecutivas antes de encolar.
- * - Procesamiento único por nombre de archivo mediante seenFileNames.
- * - Orden numérico natural por nombre (ej. seg_2 antes que seg_10), con fecha como desempate.
- * - Borrado inicial restringido exclusivamente a archivos regulares .ts.
  */
 class FolderWatcher(
     private val eventLogger: EventLogger,
@@ -79,7 +72,7 @@ class FolderWatcher(
 
             eventLogger.log(
                 LogLevel.INFO,
-                "Iniciando vigilancia (${settings.whatsappMode.displayName}) en: $activePath | ext: ${settings.extensionsDisplayString()} | cada ${intervalMs} ms"
+                "Iniciando vigilancia (${settings.whatsappMode.displayName}) cada ${intervalMs} ms"
             )
 
             if (isDirectoryReadable(dir)) {
@@ -99,7 +92,6 @@ class FolderWatcher(
                 delay(intervalMs)
                 if (!isActive) break
 
-                // Reevaluamos rutas candidatas por si apareció una de las carpetas tras recibir un archivo
                 val resolvedNow = settings.resolveWatchFolderPath()
                 if (resolvedNow != activePath) {
                     activePath = resolvedNow
@@ -115,11 +107,10 @@ class FolderWatcher(
 
                 if (lastErrorMessage != null) {
                     lastErrorMessage = null
-                    eventLogger.log(LogLevel.INFO, "Carpeta accesible nuevamente: ${dir.absolutePath}")
+                    eventLogger.log(LogLevel.INFO, "Carpeta accesible nuevamente.")
                 }
                 _folderStatus.value = FolderStatus.Ready(dir.absolutePath)
 
-                // Si la carpeta no existía al arrancar y acaba de crearse, aplicamos la política inicial una sola vez
                 if (initialHandledForPath != dir.absolutePath) {
                     initialHandledForPath = dir.absolutePath
                     handleInitialFiles(
@@ -161,56 +152,58 @@ class FolderWatcher(
                     "Se detectaron ${existingAllowed.size} clip(s) previos; entrarán a cola tras estabilizarse."
                 )
             } else {
-                eventLogger.log(LogLevel.INFO, "Carpeta sin clips previos. Esperando archivos nuevos.")
+                eventLogger.log(LogLevel.INFO, "Carpeta sin clips previos. Esperando videos nuevos.")
             }
             return
         }
 
-        // Si "Reproducir existentes" está apagado, marcamos los permitidos actuales como vistos para ignorarlos
         for (file in existingAllowed) {
             seenFileNames.add(file.name)
         }
 
-        // Regla fija: "Borrar existentes al arrancar" SOLO borra archivos regulares .ts (nunca .m3u u otros)
+        // Regla fija: solo se borran archivos regulares permitidos para limpieza (.ts)
         if (deleteExistingOnStart) {
-            val existingTsFiles = safeListDeletableTsFiles(dir)
+            val existingDeletables = safeListDeletableFiles(dir)
             var deletedCount = 0
-            for (tsFile in existingTsFiles) {
-                seenFileNames.add(tsFile.name)
+            for (targetFile in existingDeletables) {
+                seenFileNames.add(targetFile.name)
                 try {
-                    if (isDeletableTsFile(tsFile) && tsFile.delete()) {
+                    if (isDeletableTsFile(targetFile) && targetFile.delete()) {
                         deletedCount++
-                        eventLogger.log(LogLevel.DELETED, "Borrado .ts al arrancar: ${tsFile.name}")
+                        eventLogger.log(
+                            LogLevel.DELETED,
+                            "Borrado al arrancar: ${displayClipTitle(targetFile)}"
+                        )
                     } else {
                         eventLogger.log(
                             LogLevel.WARNING,
-                            "No se pudo borrar .ts al arrancar: ${tsFile.name}"
+                            "No se pudo borrar al arrancar: ${displayClipTitle(targetFile)}"
                         )
                     }
                 } catch (e: SecurityException) {
                     eventLogger.log(
                         LogLevel.ERROR,
-                        "Sin permiso para borrar ${tsFile.name}: ${e.localizedMessage}"
+                        "Sin permiso para borrar ${displayClipTitle(targetFile)}: ${e.localizedMessage}"
                     )
                 }
             }
             if (deletedCount > 0) {
-                eventLogger.log(LogLevel.INFO, "Limpieza inicial completada ($deletedCount .ts borrados).")
+                eventLogger.log(LogLevel.INFO, "Limpieza inicial completada ($deletedCount borrados).")
             } else if (existingAllowed.isNotEmpty()) {
                 eventLogger.log(
                     LogLevel.INFO,
-                    "Se ignoraron ${existingAllowed.size} archivo(s) existente(s) al arrancar."
+                    "Se ignoraron ${existingAllowed.size} clip(s) existente(s) al arrancar."
                 )
             } else {
-                eventLogger.log(LogLevel.INFO, "Carpeta lista. Esperando archivos nuevos.")
+                eventLogger.log(LogLevel.INFO, "Carpeta lista. Esperando videos nuevos.")
             }
         } else if (existingAllowed.isNotEmpty()) {
             eventLogger.log(
                 LogLevel.INFO,
-                "Se ignoraron ${existingAllowed.size} archivo(s) existente(s) al arrancar."
+                "Se ignoraron ${existingAllowed.size} clip(s) existente(s) al arrancar."
             )
         } else {
-            eventLogger.log(LogLevel.INFO, "Carpeta lista. Esperando archivos nuevos.")
+            eventLogger.log(LogLevel.INFO, "Carpeta lista. Esperando videos nuevos.")
         }
     }
 
@@ -223,7 +216,7 @@ class FolderWatcher(
             pendingEntries.remove(name)
             eventLogger.log(
                 LogLevel.WARNING,
-                "Archivo pendiente desapareció antes de completarse: $name"
+                "Archivo pendiente desapareció antes de completarse: ${displayClipTitle(name)}"
             )
         }
 
@@ -251,7 +244,10 @@ class FolderWatcher(
                     lastSize = currentSize,
                     unchangedChecks = 0
                 )
-                eventLogger.log(LogLevel.INFO, "Nuevo archivo detectado (pendiente): $name")
+                eventLogger.log(
+                    LogLevel.INFO,
+                    "Nuevo clip detectado (pendiente): ${displayClipTitle(file)}"
+                )
             } else if (currentSize > 0L && currentSize == previous.lastSize) {
                 val nextUnchanged = previous.unchangedChecks + 1
                 if (nextUnchanged >= REQUIRED_UNCHANGED_CHECKS) {
@@ -274,11 +270,10 @@ class FolderWatcher(
         }
 
         _pendingFiles.value = pendingEntries.values
-            .map { PendingFileInfo(it.file.name, it.lastSize, it.unchangedChecks) }
+            .map { PendingFileInfo(displayClipTitle(it.file), it.lastSize, it.unchangedChecks) }
             .sortedBy { it.name }
 
         if (readyBatch.isNotEmpty()) {
-            // Orden numérico natural por nombre (seg_2 antes que seg_10), fecha como respaldo
             val ordered = readyBatch.sortedWith(naturalVideoFileComparator)
             onFilesReady(ordered)
         }
@@ -330,7 +325,7 @@ class FolderWatcher(
             }
         }
 
-        private fun safeListDeletableTsFiles(dir: File): List<File> {
+        private fun safeListDeletableFiles(dir: File): List<File> {
             return try {
                 dir.listFiles()?.filter { isDeletableTsFile(it) } ?: emptyList()
             } catch (_: SecurityException) {

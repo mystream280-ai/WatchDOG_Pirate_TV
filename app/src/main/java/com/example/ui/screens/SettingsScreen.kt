@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material3.AlertDialog
@@ -69,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AppSettings
 import com.example.ui.PermissionSnapshot
+import com.example.ui.components.PinUnlockDialog
 import com.example.ui.theme.AmberTertiary
 import com.example.ui.theme.CyanContainer
 import com.example.ui.theme.CyanPrimary
@@ -81,10 +84,10 @@ import java.io.File
 
 /**
  * Pantalla de ajustes de Vigilante:
- * - Ruta personalizada que reemplaza las rutas automáticas del modo WhatsApp elegido.
- * - Lista editable de extensiones permitidas (por defecto solo "ts").
- * - Intervalo de revisión (ms) y reintento del reproductor al frente (segundos, por defecto 8s).
- * - Switches de arranque, borrado de .ts y acceso a la pantalla de permisos.
+ * - Libres (sin NIP): intervalo de revisión (ms), reintento del reproductor (s),
+ *   arrancar automáticamente al encender el teléfono y estado de permisos.
+ * - Protegidas con NIP 3623: carpeta personalizada, cambio de extensiones y opciones
+ *   de borrado/reproducción de archivos existentes o post-reproducción.
  */
 @Composable
 fun SettingsScreen(
@@ -119,11 +122,16 @@ fun SettingsScreen(
     var retrySecondsInput by remember(settings.playerLaunchRetrySeconds) {
         mutableStateOf(settings.playerLaunchRetrySeconds.toString())
     }
+
+    var advancedConfigUnlocked by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
     var showBrowserDialog by remember { mutableStateOf(false) }
     var detectedWhatsAppFolders by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    LaunchedEffect(Unit) {
-        detectedWhatsAppFolders = findWhatsAppFolders()
+    LaunchedEffect(advancedConfigUnlocked) {
+        if (advancedConfigUnlocked) {
+            detectedWhatsAppFolders = findWhatsAppFolders()
+        }
     }
 
     Box(
@@ -169,192 +177,7 @@ fun SettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Sección de ruta personalizada (reemplaza las rutas del modo WhatsApp elegido)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = SlateSurfaceVariant),
-                    border = BorderStroke(1.dp, SlateBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(
-                            text = "Carpeta personalizada (opcional)",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (settings.customFolderPath.isBlank()) {
-                                "Usando automáticamente las rutas de ${settings.whatsappMode.displayName}. Si escribes o eliges una ruta aquí, reemplazará a las rutas automáticas."
-                            } else {
-                                "Ruta personalizada activa (reemplaza las rutas de ${settings.whatsappMode.displayName})."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        OutlinedTextField(
-                            value = customPathInput,
-                            onValueChange = { customPathInput = it },
-                            label = { Text("Ruta personalizada (vacío = automática)") },
-                            placeholder = { Text(settings.whatsappMode.candidatePaths.first()) },
-                            textStyle = MaterialTheme.typography.labelMedium,
-                            singleLine = false,
-                            maxLines = 3,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("folder_path_input")
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = { showBrowserDialog = true },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("browse_folder_button"),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.FolderOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Explorar")
-                            }
-
-                            Button(
-                                onClick = { onSaveCustomFolderPath(customPathInput) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("save_folder_button"),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CyanPrimary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Guardar")
-                            }
-                        }
-
-                        if (settings.customFolderPath.isNotBlank() || customPathInput.isNotBlank()) {
-                            TextButton(
-                                onClick = {
-                                    customPathInput = ""
-                                    onSaveCustomFolderPath("")
-                                },
-                                modifier = Modifier.testTag("clear_custom_folder_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Clear,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Volver a rutas automáticas de ${settings.whatsappMode.displayName}")
-                            }
-                        }
-
-                        if (detectedWhatsAppFolders.isNotEmpty()) {
-                            Text(
-                                text = "Carpetas detectadas con \"whats\":",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CyanPrimary
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                detectedWhatsAppFolders.forEach { detected ->
-                                    Surface(
-                                        color = SlateSurface,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, SlateBorder),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                customPathInput = detected
-                                                onSaveCustomFolderPath(detected)
-                                            }
-                                    ) {
-                                        Text(
-                                            text = detected,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Sección de extensiones vigiladas (por defecto: ts)
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = SlateSurfaceVariant),
-                    border = BorderStroke(1.dp, SlateBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text(
-                            text = "Extensiones a vigilar",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Por defecto solo \"ts\". Los archivos .m3u y el resto se ignoran. Seguridad fija: aunque agregues otras extensiones aquí, la app solo borra archivos .ts.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedTextField(
-                                value = extensionsInput,
-                                onValueChange = { extensionsInput = it },
-                                label = { Text("Extensiones (ej. ts o ts, mp4)") },
-                                textStyle = MaterialTheme.typography.labelMedium,
-                                singleLine = true,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("extensions_input")
-                            )
-                            Button(
-                                onClick = {
-                                    onSaveAllowedExtensions(extensionsInput)
-                                },
-                                modifier = Modifier
-                                    .height(52.dp)
-                                    .testTag("save_extensions_button"),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Aplicar")
-                            }
-                        }
-                    }
-                }
-
-                // Intervalo de revisión y reintento del reproductor
+                // Opciones libres (sin NIP): revisión de carpeta, reintento reproductor y arranque
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SlateSurfaceVariant),
@@ -486,45 +309,292 @@ fun SettingsScreen(
                     }
                 }
 
-                // Switches de comportamiento
+                // Arrancar al encender (sin NIP)
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = SlateSurfaceVariant),
                     border = BorderStroke(1.dp, SlateBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                        SettingSwitchRow(
-                            title = "Reproducir archivos existentes al arrancar",
-                            subtitle = "Si está apagado, los archivos previos se ignoran.",
-                            checked = settings.playExistingOnStart,
-                            testTag = "switch_play_existing",
-                            onCheckedChange = onTogglePlayExisting
-                        )
-                        HorizontalDivider(color = SlateBorder)
-                        SettingSwitchRow(
-                            title = "Borrar archivos existentes al arrancar",
-                            subtitle = "Solo borra archivos .ts previos cuando \"Reproducir existentes\" está apagado.",
-                            checked = settings.deleteExistingOnStart,
-                            testTag = "switch_delete_existing",
-                            onCheckedChange = onToggleDeleteExisting
-                        )
-                        HorizontalDivider(color = SlateBorder)
-                        SettingSwitchRow(
-                            title = "Borrar cada .ts después de reproducirlo",
-                            subtitle = "Solo borra .ts al terminar el clip o pasar al siguiente; nunca mientras suena ni borra otros formatos.",
-                            checked = settings.deleteAfterPlayback,
-                            testTag = "switch_delete_after_playback",
-                            onCheckedChange = onToggleDeleteAfterPlayback
-                        )
-                        HorizontalDivider(color = SlateBorder)
-                        SettingSwitchRow(
-                            title = "Arrancar automáticamente al encender el teléfono",
-                            subtitle = "Usa automáticamente la última opción de WhatsApp guardada tras BOOT_COMPLETED.",
-                            checked = settings.autoStartOnBoot,
-                            testTag = "switch_auto_start_boot",
-                            onCheckedChange = onToggleAutoStartOnBoot
-                        )
+                    SettingSwitchRow(
+                        title = "Arrancar automáticamente al encender el teléfono",
+                        subtitle = "Usa automáticamente la última opción de WhatsApp guardada tras reiniciar.",
+                        checked = settings.autoStartOnBoot,
+                        testTag = "switch_auto_start_boot",
+                        onCheckedChange = onToggleAutoStartOnBoot
+                    )
+                }
+
+                // Toda la demás configuración (rutas, extensiones y reglas de borrado/arranque) protegida con NIP 3623
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = SlateSurfaceVariant),
+                    border = BorderStroke(
+                        1.dp,
+                        if (advancedConfigUnlocked) CyanPrimary.copy(alpha = 0.6f) else SlateBorder
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (advancedConfigUnlocked) {
+                                        Icons.Rounded.LockOpen
+                                    } else {
+                                        Icons.Rounded.Lock
+                                    },
+                                    contentDescription = null,
+                                    tint = if (advancedConfigUnlocked) CyanPrimary else AmberTertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Configuración protegida",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (advancedConfigUnlocked) {
+                                TextButton(
+                                    onClick = { advancedConfigUnlocked = false },
+                                    modifier = Modifier.testTag("lock_file_config_button")
+                                ) {
+                                    Text("Bloquear")
+                                }
+                            }
+                        }
+
+                        if (!advancedConfigUnlocked) {
+                            Text(
+                                text = "Carpeta vigilada, extensiones y opciones de manejo de archivos requieren NIP para verse o modificarse.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = { showPinDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("unlock_file_config_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, AmberTertiary)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = AmberTertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Desbloquear con NIP", color = AmberTertiary)
+                            }
+                        } else {
+                            // Carpeta personalizada (visible y editable solo con NIP)
+                            Text(
+                                text = "Carpeta personalizada (opcional)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyanPrimary
+                            )
+                            Text(
+                                text = if (settings.customFolderPath.isBlank()) {
+                                    "Usando rutas automáticas de ${settings.whatsappMode.displayName}."
+                                } else {
+                                    "Ruta personalizada activa (reemplaza las rutas de ${settings.whatsappMode.displayName})."
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedTextField(
+                                value = customPathInput,
+                                onValueChange = { customPathInput = it },
+                                label = { Text("Ruta personalizada (vacío = automática)") },
+                                placeholder = { Text(settings.whatsappMode.candidatePaths.first()) },
+                                textStyle = MaterialTheme.typography.labelMedium,
+                                singleLine = false,
+                                maxLines = 3,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("folder_path_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { showBrowserDialog = true },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("browse_folder_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Explorar")
+                                }
+
+                                Button(
+                                    onClick = { onSaveCustomFolderPath(customPathInput) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("save_folder_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CyanPrimary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Guardar")
+                                }
+                            }
+
+                            if (settings.customFolderPath.isNotBlank() || customPathInput.isNotBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        customPathInput = ""
+                                        onSaveCustomFolderPath("")
+                                    },
+                                    modifier = Modifier.testTag("clear_custom_folder_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Clear,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Volver a rutas automáticas de ${settings.whatsappMode.displayName}")
+                                }
+                            }
+
+                            if (detectedWhatsAppFolders.isNotEmpty()) {
+                                Text(
+                                    text = "Carpetas detectadas con \"whats\":",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CyanPrimary
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    detectedWhatsAppFolders.forEach { detected ->
+                                        Surface(
+                                            color = SlateSurface,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, SlateBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    customPathInput = detected
+                                                    onSaveCustomFolderPath(detected)
+                                                }
+                                        ) {
+                                            Text(
+                                                text = detected,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = SlateBorder)
+
+                            // Cambio de extensiones protegido con NIP
+                            Text(
+                                text = "Extensiones de video vigiladas",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyanPrimary
+                            )
+                            Text(
+                                text = "Separadas por coma. Los formatos adicionales se reproducirán sin borrarse.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = extensionsInput,
+                                    onValueChange = { extensionsInput = it },
+                                    label = { Text("Extensiones permitidas") },
+                                    textStyle = MaterialTheme.typography.labelMedium,
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("extensions_input")
+                                )
+                                Button(
+                                    onClick = { onSaveAllowedExtensions(extensionsInput) },
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("save_extensions_button"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Aplicar")
+                                }
+                            }
+
+                            HorizontalDivider(color = SlateBorder)
+
+                            // Opciones de borrado y manejo de archivos existentes protegidas con NIP
+                            Text(
+                                text = "Manejo de archivos",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyanPrimary
+                            )
+
+                            SettingSwitchRow(
+                                title = "Reproducir archivos existentes al arrancar",
+                                subtitle = "Si está apagado, los videos previos se ignoran.",
+                                checked = settings.playExistingOnStart,
+                                testTag = "switch_play_existing",
+                                onCheckedChange = onTogglePlayExisting
+                            )
+                            HorizontalDivider(color = SlateBorder)
+                            SettingSwitchRow(
+                                title = "Borrar archivos existentes al arrancar",
+                                subtitle = "Solo limpia videos previos cuando \"Reproducir existentes\" está apagado.",
+                                checked = settings.deleteExistingOnStart,
+                                testTag = "switch_delete_existing",
+                                onCheckedChange = onToggleDeleteExisting
+                            )
+                            HorizontalDivider(color = SlateBorder)
+                            SettingSwitchRow(
+                                title = "Borrar cada archivo después de reproducirlo",
+                                subtitle = "El borrado ocurre únicamente al terminar el clip o pasar al siguiente, nunca mientras suena.",
+                                checked = settings.deleteAfterPlayback,
+                                testTag = "switch_delete_after_playback",
+                                onCheckedChange = onToggleDeleteAfterPlayback
+                            )
+                        }
                     }
                 }
 
@@ -580,6 +650,17 @@ fun SettingsScreen(
         }
     }
 
+    if (showPinDialog) {
+        PinUnlockDialog(
+            description = "Introduce el NIP de 4 dígitos para ver y editar la configuración avanzada.",
+            onDismiss = { showPinDialog = false },
+            onUnlocked = {
+                advancedConfigUnlocked = true
+                showPinDialog = false
+            }
+        )
+    }
+
     if (showBrowserDialog) {
         FolderPickerDialog(
             initialPath = customPathInput.ifBlank { settings.resolveWatchFolderPath() },
@@ -609,7 +690,7 @@ private fun SettingSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 4.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

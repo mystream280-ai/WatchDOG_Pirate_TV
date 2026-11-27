@@ -126,9 +126,6 @@ class MainActivity : ComponentActivity() {
                                 onChangeWhatsAppMode = {
                                     viewModel.openWhatsAppSelectorFromDashboard()
                                 },
-                                onSelectSuggestedFolder = { path ->
-                                    viewModel.selectCustomFolderPath(path)
-                                },
                                 onRefreshDiagnosis = { viewModel.refreshFolderDiagnosis() },
                                 onClearLogs = { viewModel.clearLogs() }
                             )

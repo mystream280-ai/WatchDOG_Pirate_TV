@@ -102,7 +102,7 @@ fun WhatsAppSelectionScreen(
 
             WhatsAppOptionCard(
                 mode = WhatsAppMode.BUSINESS,
-                subtitle = "WhatsApp Business Documents (.ts)",
+                subtitle = "Documentos recibidos en WhatsApp Business",
                 icon = Icons.Rounded.BusinessCenter,
                 isPreselected = selectedMode == WhatsAppMode.BUSINESS,
                 testTag = "select_whatsapp_business_button",
@@ -111,7 +111,7 @@ fun WhatsAppSelectionScreen(
 
             WhatsAppOptionCard(
                 mode = WhatsAppMode.NORMAL,
-                subtitle = "WhatsApp Documents (.ts)",
+                subtitle = "Documentos recibidos en WhatsApp",
                 icon = Icons.Rounded.ChatBubble,
                 isPreselected = selectedMode == WhatsAppMode.NORMAL,
                 testTag = "select_whatsapp_normal_button",

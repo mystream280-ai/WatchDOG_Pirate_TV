@@ -374,7 +374,6 @@ class PlayerService : Service() {
 
     private fun updateNotification(state: QuadState) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val activeFolderName = currentSettings.resolveWatchFolderPath().substringAfterLast('/')
         val title = when {
             state.current != null -> "Reproduciendo: ${state.current.name}"
             state.folder is FolderStatus.Error -> "Carpeta no accesible"
@@ -385,8 +384,8 @@ class PlayerService : Service() {
                 val pendingNext = (state.queueSize - 1).coerceAtLeast(0)
                 if (pendingNext > 0) "En cola: $pendingNext clip(s) más" else "Último clip en reproducción"
             }
-            state.folder is FolderStatus.Error -> "Revisa la ruta configurada en la app"
-            else -> "Esperando .ts en $activeFolderName"
+            state.folder is FolderStatus.Error -> "Revisa la configuración en la app"
+            else -> "Esperando videos nuevos…"
         }
         manager.notify(NOTIFICATION_ID, buildNotification(title, content))
     }

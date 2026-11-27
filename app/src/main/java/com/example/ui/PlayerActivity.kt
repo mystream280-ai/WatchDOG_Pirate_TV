@@ -8,7 +8,6 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
-import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,10 +29,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,8 +52,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -59,26 +65,27 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
-import com.example.data.SettingsRepository
-import com.example.model.AppSettings
 import com.example.model.QueuedVideoItem
+import com.example.model.displayClipTitle
 import com.example.player.PlayerActivityTracker
 import com.example.service.PlayerService
 import com.example.ui.theme.CyanPrimary
+import com.example.ui.theme.RoseError
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.VigilanteTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Activity dedicada al reproductor a pantalla completa en orientación horizontal.
- * Se muestra incluso sobre la pantalla de bloqueo (setShowWhenLocked + setTurnScreenOn)
- * cuando PlayerService detecta un nuevo clip con la cola previamente vacía.
+ * - Oculta el contador de tiempo y la barra de progreso: solo muestra el indicador "En vivo".
+ * - Muestra controles personalizados únicamente al tocar la pantalla.
+ * - Se abre automáticamente incluso sobre la pantalla de bloqueo.
  */
 class PlayerActivity : ComponentActivity() {
 
     private val serviceFlow = MutableStateFlow<PlayerService?>(null)
     private var isServiceBound = false
-    private lateinit var settingsRepository: SettingsRepository
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -94,7 +101,6 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Permite mostrar el reproductor sobre el bloqueo y encender la pantalla automáticamente
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -111,25 +117,21 @@ class PlayerActivity : ComponentActivity() {
         enableEdgeToEdge()
         hideSystemBars()
 
-        settingsRepository = SettingsRepository(applicationContext)
-
         setContent {
             VigilanteTheme {
                 val boundService by serviceFlow.collectAsState()
-                val settings by settingsRepository.settingsFlow.collectAsState(
-                    initial = AppSettings()
-                )
 
                 val currentItemState = boundService?.currentItem?.collectAsState()
                 val queuedItemsState = boundService?.queuedItems?.collectAsState()
                 val isWatchingState = boundService?.isWatching?.collectAsState()
+                val isPlayingState = boundService?.isPlaying?.collectAsState()
 
                 PlayerActivityContent(
                     exoPlayer = boundService?.getPlayer(),
                     currentItem = currentItemState?.value,
                     queueCount = queuedItemsState?.value?.size ?: 0,
                     isWatching = isWatchingState?.value ?: false,
-                    watchFolderPath = settings.resolveWatchFolderPath(),
+                    isPlaying = isPlayingState?.value ?: false,
                     onBack = { finish() }
                 )
             }
@@ -199,41 +201,45 @@ private fun PlayerActivityContent(
     currentItem: QueuedVideoItem?,
     queueCount: Int,
     isWatching: Boolean,
-    watchFolderPath: String,
+    isPlaying: Boolean,
     onBack: () -> Unit
 ) {
     var controlsVisible by remember { mutableStateOf(false) }
-    var waitingOverlayControlsVisible by remember { mutableStateOf(false) }
+
+    // Ocultamos los controles automáticamente tras 3.5 segundos mientras reproduce
+    LaunchedEffect(controlsVisible, isPlaying, currentItem?.path) {
+        if (controlsVisible && currentItem != null && isPlaying) {
+            delay(3_500L)
+            controlsVisible = false
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {
+                controlsVisible = !controlsVisible
+            }
     ) {
         if (exoPlayer != null) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
-                        useController = true
-                        controllerAutoShow = false
-                        controllerHideOnTouch = true
+                        // Desactivamos el controlador nativo para ocultar el contador de tiempo y barra de progreso
+                        useController = false
                         keepScreenOn = true
-                        // Evita parpadeos negros entre clips .ts consecutivos
                         setKeepContentOnPlayerReset(true)
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                        setControllerVisibilityListener(
-                            PlayerView.ControllerVisibilityListener { visibility ->
-                                controlsVisible = (visibility == View.VISIBLE)
-                            }
-                        )
-                        hideController()
                     }
                 },
                 update = { playerView ->
                     if (playerView.player !== exoPlayer) {
                         playerView.player = exoPlayer
-                        playerView.hideController()
                     }
                 },
                 modifier = Modifier
@@ -242,17 +248,12 @@ private fun PlayerActivityContent(
             )
         }
 
+        // Pantalla negra de espera cuando no hay clips en cola
         if (currentItem == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        waitingOverlayControlsVisible = !waitingOverlayControlsVisible
-                    },
+                    .background(Color.Black),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
@@ -271,14 +272,7 @@ private fun PlayerActivityContent(
                         style = MaterialTheme.typography.titleLarge,
                         color = Color.White.copy(alpha = 0.85f)
                     )
-                    Text(
-                        text = watchFolderPath,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!waitingOverlayControlsVisible) {
+                    if (!controlsVisible) {
                         Text(
                             text = "Toca la pantalla para ver la opción de volver",
                             style = MaterialTheme.typography.labelSmall,
@@ -289,66 +283,168 @@ private fun PlayerActivityContent(
             }
         }
 
-        val showTopOverlay = if (currentItem != null) {
-            controlsVisible
-        } else {
-            waitingOverlayControlsVisible
-        }
-
+        // Controles superpuestos al tocar: sin contador de tiempo ni barra de duración, solo "En vivo"
         AnimatedVisibility(
-            visible = showTopOverlay,
+            visible = controlsVisible,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxSize()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Barra superior con título limpio (sin extensión) y etiqueta "En vivo"
                 Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("player_back_button")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Volver al panel",
-                            tint = Color.White
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("player_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Volver al panel",
+                                tint = Color.White
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = currentItem?.let { displayClipTitle(it.name) }
+                                ?: "Esperando videos…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = currentItem?.name ?: "Esperando videos…",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (currentItem != null) {
+                            LiveIndicatorBadge()
+                        }
+                        Surface(
+                            color = Color.White.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "En cola: $queueCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CyanPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
 
-                Surface(
-                    color = Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = "En cola: $queueCount",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                // Controles centrales simples de reproducción (solo cuando hay clip activo)
+                if (currentItem != null && exoPlayer != null) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = CircleShape
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (exoPlayer.isPlaying) {
+                                        exoPlayer.pause()
+                                    } else {
+                                        exoPlayer.playWhenReady = true
+                                        exoPlayer.play()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .testTag("player_play_pause_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlaying) {
+                                        Icons.Rounded.Pause
+                                    } else {
+                                        Icons.Rounded.PlayArrow
+                                    },
+                                    contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+
+                        if (queueCount > 1) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.65f),
+                                shape = CircleShape
+                            ) {
+                                IconButton(
+                                    onClick = { exoPlayer.seekToNextMediaItem() },
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .testTag("player_next_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SkipNext,
+                                        contentDescription = "Siguiente clip",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Barra inferior limpia: sin reloj ni barra de progreso, solo "En vivo"
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        LiveIndicatorBadge()
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LiveIndicatorBadge() {
+    Surface(
+        color = Color.Black.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(RoseError)
+            )
+            Text(
+                text = "En vivo",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
     }
 }

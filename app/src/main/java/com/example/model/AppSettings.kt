@@ -35,6 +35,18 @@ enum class WhatsAppMode(
 }
 
 /**
+ * Devuelve el nombre visible del clip sin su extensión para que el usuario final
+ * nunca vea la extensión técnica del archivo.
+ */
+fun displayClipTitle(file: File): String {
+    return file.nameWithoutExtension.ifBlank { file.name }
+}
+
+fun displayClipTitle(fileName: String): String {
+    return File(fileName).nameWithoutExtension.ifBlank { fileName }
+}
+
+/**
  * Verifica si el elemento en disco es un archivo regular (no subcarpeta ni enlace simbólico),
  * no es oculto (no empieza con ".") y su extensión está en la lista permitida.
  */
@@ -146,9 +158,6 @@ data class AppSettings(
     val deleteAfterPlayback: Boolean = true,
     val autoStartOnBoot: Boolean = false
 ) {
-    /**
-     * Devuelve la lista ordenada de rutas candidatas según haya ruta personalizada o modo WhatsApp.
-     */
     fun candidateFolders(): List<String> {
         return if (customFolderPath.isNotBlank()) {
             listOf(customFolderPath.trim().trimEnd('/'))
@@ -157,10 +166,6 @@ data class AppSettings(
         }
     }
 
-    /**
-     * Resuelve la primera ruta existente y legible para vigilar; si ninguna lo es,
-     * devuelve la primera candidata para mostrar el diagnóstico exacto.
-     */
     fun resolveWatchFolderPath(): String {
         val candidates = candidateFolders()
         for (path in candidates) {
@@ -183,14 +188,6 @@ data class AppSettings(
         const val MIN_POLL_INTERVAL_MS = 100L
         const val DEFAULT_PLAYER_RETRY_SECONDS = 8
         const val MIN_PLAYER_RETRY_SECONDS = 2
-
-        val SUGGESTED_PRESETS = listOf(
-            "/storage/emulated/0/WhatsApp Business/Media/WhatsApp Business Documents",
-            "/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Documents",
-            "/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents",
-            "/storage/emulated/0/WhatsApp/Media/WhatsApp Documents",
-            "/storage/emulated/0/Movies",
-            "/storage/emulated/0/Download"
-        )
+        const val FILE_CONFIG_PIN = "3623"
     }
 }
