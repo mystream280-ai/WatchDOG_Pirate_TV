@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Vigilante</string>
+    <string name="notification_channel_name">Vigilancia y reproducción</string>
+    <string name="notification_channel_desc">Mantiene activa la vigilancia de la carpeta y la reproducción continua de videos.</string>
+    <string name="action_start_watching">Iniciar vigilancia</string>
+    <string name="action_stop_watching">Detener vigilancia</string>
+    <string name="action_open_player">Abrir reproductor</string>
+    <string name="action_settings">Ajustes</string>
+    <string name="status_watching">Vigilando</string>
+    <string name="status_stopped">Detenido</string>
+    <string name="waiting_for_videos">Esperando videos…</string>
+</resources>

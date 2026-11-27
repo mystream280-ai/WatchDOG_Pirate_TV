@@ -1,0 +1,6 @@
+{
+  "name": "Vigilante",
+  "description": "Aplicación de vigilancia de carpetas y reproducción continua de videos con Media3 ExoPlayer en segundo plano.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
